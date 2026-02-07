@@ -104,6 +104,7 @@ export class ParkCar {
             if (!slot) {
                 // No slot available, rollback and throw error
                 await this.ticketRepo.rollbackTransaction(client);
+                client = null; // Prevent double rollback in catch block
                 this.logger.error('No available slots', {
                     transactionId,
                     carSize,

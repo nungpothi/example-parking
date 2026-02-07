@@ -1,0 +1,1 @@
+export { PlateNumber } from './PlateNumber';

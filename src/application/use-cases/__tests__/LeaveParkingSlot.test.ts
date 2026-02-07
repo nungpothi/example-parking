@@ -1,4 +1,4 @@
-import { setupTestDatabase, cleanDatabase, teardownTestDatabase, createTestParkingLot, TestDependencies } from './testHelpers';
+import { setupTestDatabase, cleanDatabase, teardownTestDatabase, createTestParkingLot, TestDependencies } from './testHelpers.helper';
 import { CarSize } from '../../../shared/types';
 import { TicketNotFoundError } from '../../../shared/errors';
 

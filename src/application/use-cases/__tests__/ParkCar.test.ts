@@ -1,4 +1,4 @@
-import { setupTestDatabase, cleanDatabase, teardownTestDatabase, createTestParkingLot, TestDependencies } from './setup';
+import { setupTestDatabase, cleanDatabase, teardownTestDatabase, createTestParkingLot, TestDependencies } from './testHelpers';
 import { CarSize } from '../../../shared/types';
 import {
     ParkingLotNotConfiguredError,

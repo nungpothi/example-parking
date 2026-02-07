@@ -1,4 +1,4 @@
-import { setupTestDatabase, cleanDatabase, teardownTestDatabase, TestDependencies } from './setup';
+import { setupTestDatabase, cleanDatabase, teardownTestDatabase, TestDependencies } from './testHelpers';
 import { ParkingLotAlreadyExistsError, ValidationError } from '../../../shared/errors';
 
 describe('CreateParkingLot Use Case', () => {

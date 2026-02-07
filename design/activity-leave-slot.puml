@@ -1,0 +1,66 @@
+@startuml Activity Diagram - Leave Parking Slot
+
+skinparam activityBackgroundColor LightYellow
+skinparam activityBorderColor Black
+skinparam activityDiamondBackgroundColor LightBlue
+skinparam activityDiamondBorderColor Black
+skinparam activityStartColor Green
+skinparam activityEndColor Red
+
+title Activity Diagram - Leave Parking Slot
+
+start
+
+:Receive Leave Request\n(ticketNumber);
+
+:Log request received;
+
+:Validate input\n(Joi schema);
+
+if (Valid input?) then (no)
+  :Return 400 Bad Request;
+  stop
+else (yes)
+endif
+
+:Query ticket from database\nWHERE ticket_number = ?\nAND status = 'ACTIVE';
+
+if (Ticket found?) then (no)
+  :Log error;
+  :Return 404 Ticket Not Found;
+  stop
+else (yes)
+endif
+
+:Get ticket details\n{slotNumber, plateNumber,\ncarSize, entryTime};
+
+:Calculate exit time\n(NOW());
+
+:Calculate duration\n(exitTime - entryTime);
+
+partition "Database Transaction" {
+  
+  :BEGIN TRANSACTION;
+  
+  :UPDATE tickets\nSET status = 'COMPLETED',\nexit_time = NOW(),\nupdated_at = NOW()\nWHERE ticket_number = ?;
+  
+  :UPDATE parking_slots\nSET is_occupied = false\nWHERE slot_number = ?;
+  
+  if (Transaction successful?) then (no)
+    :ROLLBACK;
+    :Log error;
+    :Return 500 Internal Error;
+    stop
+  else (yes)
+    :COMMIT;
+  endif
+  
+}
+
+:Log use case completed;
+
+:Return 200 OK\n{ticketNumber, slotNumber,\nplateNumber, carSize,\nentryTime, exitTime, duration};
+
+stop
+
+@enduml

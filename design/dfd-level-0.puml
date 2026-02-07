@@ -1,0 +1,81 @@
+@startuml DFD Level 0 - Parking Lot Management System
+
+!define RECTANGLE class
+
+skinparam rectangle {
+    BackgroundColor<<external>> LightBlue
+    BackgroundColor<<system>> LightGreen
+    BackgroundColor<<datastore>> LightYellow
+    BorderColor Black
+    FontSize 12
+}
+
+skinparam arrow {
+    Color Black
+    FontSize 11
+}
+
+title Data Flow Diagram - Level 0\nParking Lot Management System (Single Parking Lot)
+
+' External Entities
+rectangle "Customer\n(Car Owner)" as customer <<external>>
+rectangle "System Administrator" as admin <<external>>
+
+' Main System Process
+rectangle "Parking Lot\nManagement System\n(Process 0)" as system <<system>> {
+}
+
+' Data Stores
+database "Parking Lot\nDatabase" as db <<datastore>>
+
+' Data Flows - Customer
+customer -down-> system : Park Request\n(Plate Number, Car Size)
+system -up-> customer : Parking Ticket\n(Ticket Number, Slot Number)
+
+customer -down-> system : Leave Request\n(Ticket Number)
+system -up-> customer : Exit Confirmation\n(Duration, Exit Time)
+
+customer -down-> system : Status Inquiry
+system -up-> customer : Parking Status\n(Available Slots, Occupied Slots)
+
+customer -down-> system : Query by Car Size\n(Car Size)
+system -up-> customer : Plate Numbers / Slot Numbers
+
+' Data Flows - Administrator
+admin -down-> system : Create Parking Lot\n(Total Slots, Slot Distribution)\n(One-time operation)
+system -up-> admin : Parking Lot Created\n(Configuration Confirmed)
+
+' Data Flows - Database
+system <-down-> db : Read/Write\nParking Lot Config\nTicket Data\nSlot Data
+
+note right of customer
+  External Entity
+  - Initiates parking operations
+  - Receives tickets and confirmations
+  - Queries parking information
+end note
+
+note right of admin
+  External Entity
+  - Creates parking lot configuration (once)
+  - Defines slot distribution by car size
+end note
+
+note bottom of system
+  Main System Process
+  - Allocates parking slots (nearest-first)
+  - Issues and validates tickets
+  - Manages single parking lot state
+  - Provides status information
+  - Enforces size-based slot allocation
+end note
+
+note left of db
+  Data Store
+  - Single parking lot configuration
+  - Parking slots status (by size zone)
+  - Active and completed tickets
+  - Historical parking data
+end note
+
+@enduml

@@ -1,0 +1,130 @@
+@startuml Activity Diagram - Slot Allocation Logic
+
+skinparam activityBackgroundColor LightYellow
+skinparam activityBorderColor Black
+skinparam activityDiamondBackgroundColor LightBlue
+skinparam activityDiamondBorderColor Black
+skinparam activityStartColor Green
+skinparam activityEndColor Red
+
+title Activity Diagram - Slot Allocation Logic (with Concurrency Control)
+
+start
+
+:Receive Park Request\n(plateNumber, carSize);
+
+:Log request received;
+
+:Validate input\n(Joi schema);
+
+if (Valid input?) then (no)
+  :Return 400 Bad Request;
+  stop
+else (yes)
+endif
+
+:Get parking lot configuration\nfrom database;
+
+if (Config exists?) then (no)
+  :Log error;
+  :Return 404 Not Configured;
+  stop
+else (yes)
+endif
+
+:Check if plate number\nhas active ticket;
+
+if (Has active ticket?) then (yes)
+  :Log conflict;
+  :Return 409 Already Parked;
+  stop
+else (no)
+endif
+
+partition "Slot Allocation with Locking" {
+  
+  :Determine allowed slot zones\nbased on car size;
+  
+  note right
+    **Zone Rules:**
+    • SMALL: slots 1 to smallSlots
+    • MEDIUM: slots 1 to (smallSlots + mediumSlots)
+    • LARGE: slots 1 to totalSlots
+  end note
+  
+  if (Car Size?) then (SMALL)
+    :maxSlot = smallSlots;
+  elseif (MEDIUM) then
+    :maxSlot = smallSlots + mediumSlots;
+  elseif (LARGE) then
+    :maxSlot = totalSlots;
+  endif
+  
+  :BEGIN TRANSACTION;
+  
+  :Query available slot with locking\n**SELECT ... FOR UPDATE SKIP LOCKED**\nWHERE is_occupied = false\n  AND slot_number <= maxSlot\nORDER BY slot_number ASC\nLIMIT 1;
+  
+  note right
+    **FOR UPDATE:** Lock the selected row
+    **SKIP LOCKED:** Skip rows already locked
+    by other concurrent transactions
+    
+    This prevents race conditions when
+    multiple cars try to park simultaneously
+  end note
+  
+  if (Any available slots?) then (no)
+    :ROLLBACK TRANSACTION;
+    :Log no slots available;
+    :Return 422 No Available Slots;
+    stop
+  else (yes)
+  endif
+  
+  :Slot selected and LOCKED;
+  
+  :Log slot allocated;
+  
+}
+
+partition "Ticket Creation" {
+  
+  :Generate unique ticket number;
+  
+  :Create Ticket entity\n{ticketNumber, slotNumber,\nplateNumber, carSize,\nstatus: ACTIVE,\nentryTime: NOW()};
+  
+}
+
+partition "Database Transaction" {
+  
+  note right
+    Transaction already started
+    before slot allocation
+  end note
+  
+  :INSERT ticket into tickets table;
+  
+  :UPDATE parking_slots\nSET is_occupied = true\nWHERE slot_number = selected;
+  
+  if (Transaction successful?) then (no)
+    :ROLLBACK;
+    :Log error;
+    :Return 500 Internal Error;
+    stop
+  else (yes)
+    :COMMIT;
+    note right
+      COMMIT releases the lock
+      acquired by FOR UPDATE
+    end note
+  endif
+  
+}
+
+:Log use case completed;
+
+:Return 201 Created\n{ticketNumber, slotNumber,\nplateNumber, carSize, entryTime};
+
+stop
+
+@enduml

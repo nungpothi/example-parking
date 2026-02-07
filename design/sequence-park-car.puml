@@ -1,0 +1,178 @@
+@startuml Sequence Diagram - Park Car
+
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+skinparam BoxPadding 10
+
+title Sequence Diagram - Park Car Flow (with Concurrency Control)
+
+actor "Customer" as customer
+participant "API Gateway\n(Express)" as api
+participant "Transaction ID\nMiddleware" as txn
+participant "Validator\nMiddleware" as validator
+participant "Parking\nController" as controller
+participant "ParkCar\nUseCase" as usecase
+
+participant "ParkingLot\nRepository" as lotRepo
+participant "Ticket\nRepository" as ticketRepo
+participant "Logger" as logger
+database "PostgreSQL" as db
+
+== Request Phase ==
+customer -> api: POST /api/park\n{plateNumber, carSize}
+activate api
+
+api -> txn: Process request
+activate txn
+txn -> txn: Extract/Generate\nX-Transaction-ID
+txn -> logger: Log incoming request
+logger -> logger: JSON log with transactionId
+txn --> api: Add transactionId to context
+deactivate txn
+
+api -> validator: Validate request body
+activate validator
+validator -> validator: Joi schema validation\n- plateNumber (max 20 chars)\n- carSize (SMALL|MEDIUM|LARGE)
+alt Validation Failed
+    validator --> api: 400 Bad Request
+    api --> customer: Error response
+else Validation Success
+    validator --> api: Valid request
+    deactivate validator
+end
+
+== Use Case Execution ==
+api -> controller: parkCar(plateNumber, carSize, transactionId)
+activate controller
+controller -> logger: Log controller entry
+controller -> usecase: execute({plateNumber, carSize}, transactionId)
+activate usecase
+
+usecase -> logger: Log use case started
+logger -> logger: {"level":"INFO", "message":"Starting use case: ParkCar"}
+
+== Business Logic ==
+usecase -> lotRepo: getConfig()
+activate lotRepo
+lotRepo -> db: SELECT * FROM parking_lot_config WHERE id = 1
+activate db
+db --> lotRepo: config data
+deactivate db
+alt Parking Lot Not Configured
+    lotRepo --> usecase: null
+    usecase -> logger: Log error
+    usecase --> controller: ParkingLotNotConfiguredError
+    controller --> api: 404 Not Found
+    api --> customer: Error response
+else Config Found
+    lotRepo --> usecase: {totalSlots, smallSlots, mediumSlots, largeSlots}
+    deactivate lotRepo
+
+    usecase -> ticketRepo: hasActiveTicket(plateNumber)
+    activate ticketRepo
+    ticketRepo -> db: SELECT COUNT(*) FROM tickets\nWHERE plate_number = ? AND status = 'ACTIVE'
+    activate db
+    db --> ticketRepo: count
+    deactivate db
+    
+    alt Car Already Parked
+        ticketRepo --> usecase: true
+        deactivate ticketRepo
+        usecase -> logger: Log error
+        usecase --> controller: CarAlreadyParkedError
+        controller --> api: 409 Conflict
+        api --> customer: Error response
+    else No Active Ticket
+        ticketRepo --> usecase: false
+        deactivate ticketRepo
+
+        == Calculate Max Slot ==
+        usecase -> usecase: Calculate maxSlot\nbased on carSize
+        note right of usecase
+          SMALL: maxSlot = smallSlots
+          MEDIUM: maxSlot = smallSlots + mediumSlots
+          LARGE: maxSlot = totalSlots
+        end note
+
+        == Database Transaction with Locking ==
+        usecase -> ticketRepo: parkCarWithLock(ticket, carSize, maxSlot)
+        activate ticketRepo
+        
+        ticketRepo -> logger: Log transaction started
+        ticketRepo -> db: BEGIN TRANSACTION
+        activate db
+        note right of db
+          Start transaction to ensure
+          atomicity and prevent race conditions
+        end note
+        
+        == Slot Allocation with Locking ==
+        ticketRepo -> logger: Log slot allocation attempt
+        ticketRepo -> db: SELECT slot_number\nFROM parking_slots\nWHERE is_occupied = false\n  AND slot_number <= ?\nORDER BY slot_number ASC\nLIMIT 1\nFOR UPDATE SKIP LOCKED
+        note right of db
+          **FOR UPDATE:** Lock selected row
+          **SKIP LOCKED:** Skip rows locked by other transactions
+          This prevents race conditions when
+          multiple cars park simultaneously
+        end note
+        
+        alt No Available Slot (all locked or occupied)
+            db --> ticketRepo: empty result
+            ticketRepo -> db: ROLLBACK
+            db --> ticketRepo: rolled back
+            deactivate db
+            ticketRepo -> logger: Log no slots available
+            ticketRepo --> usecase: NoAvailableSlotError
+            deactivate ticketRepo
+            usecase -> logger: Log error
+            usecase --> controller: NoAvailableSlotError
+            controller --> api: 422 Unprocessable Entity
+            api --> customer: Error response
+        else Slot Found and Locked
+            db --> ticketRepo: slotNumber (LOCKED)
+            
+            ticketRepo -> logger: Log slot allocated and locked
+            
+            == Create Ticket ==
+            ticketRepo -> usecase: slotNumber
+            usecase -> usecase: Create Ticket entity\n{ticketNumber, slotNumber,\nplateNumber, carSize}
+            usecase -> ticketRepo: continue with slotNumber
+            
+            == Insert Ticket and Update Slot ==
+            ticketRepo -> db: INSERT INTO tickets\n(ticket_number, slot_number, plate_number,\ncar_size, status, entry_time)\nVALUES (?, ?, ?, ?, 'ACTIVE', NOW())
+            
+            ticketRepo -> db: UPDATE parking_slots\nSET is_occupied = true\nWHERE slot_number = ?
+            
+            == Commit Transaction ==
+            ticketRepo -> db: COMMIT
+            note right of db
+              Commit releases the lock
+              and makes changes permanent
+            end note
+            db --> ticketRepo: success
+            deactivate db
+            
+            ticketRepo -> logger: Log transaction committed
+            ticketRepo --> usecase: ticket saved
+            deactivate ticketRepo
+            
+            usecase -> logger: Log use case completed
+            logger -> logger: {"level":"INFO", "message":"Use case completed: ParkCar",\n"duration": 50}
+            
+            usecase --> controller: {ticketNumber, slotNumber, plateNumber, carSize, entryTime}
+            deactivate usecase
+            
+            == Response Phase ==
+            controller -> logger: Log controller exit
+            controller --> api: 201 Created + ticket data
+            deactivate controller
+            
+            api -> logger: Log request completed
+            logger -> logger: {"statusCode": 201, "duration": 87}
+            api --> customer: {\n  "ticketNumber": "TKT-001",\n  "slotNumber": 5,\n  "plateNumber": "ABC-1234",\n  "carSize": "SMALL",\n  "entryTime": "2026-02-07T10:30:45Z"\n}
+            deactivate api
+        end
+    end
+end
+
+@enduml

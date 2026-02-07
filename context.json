@@ -1,0 +1,590 @@
+{
+  "projectName": "Parking Lot Management System",
+  "description": "Automated ticketing system for parking lot management with RESTful API",
+  "techStack": {
+    "runtime": "Node.js 20+",
+    "language": "TypeScript",
+    "framework": "Express.js",
+    "database": "PostgreSQL (Docker)",
+    "databaseClient": "pg (no ORM)",
+    "validation": "Joi",
+    "testing": "Jest + Supertest",
+    "containerization": "Docker + Docker Compose"
+  },
+  "architecture": {
+    "pattern": "Clean Architecture",
+    "layers": {
+      "domain": "Enterprise Business Rules - Entities, Value Objects, Domain Services",
+      "application": "Application Business Rules - Use Cases, Interfaces",
+      "infrastructure": "Frameworks & Drivers - Database, HTTP, Logger",
+      "shared": "Common utilities, errors, types"
+    }
+  },
+  "projectStructure": {
+    "src": {
+      "domain": {
+        "entities": ["ParkingLot.ts", "ParkingSlot.ts", "Ticket.ts"],
+        "valueObjects": ["CarSize.ts", "PlateNumber.ts"],
+        "services": ["SlotAllocator.ts"]
+      },
+      "application": {
+        "useCases": [
+          "CreateParkingLot.ts",
+          "ParkCar.ts",
+          "LeaveParkingSlot.ts",
+          "GetParkingStatus.ts",
+          "GetPlatesBySize.ts",
+          "GetSlotsBySize.ts"
+        ],
+        "interfaces": [
+          "IParkingLotRepository.ts",
+          "ITicketRepository.ts"
+        ]
+      },
+      "infrastructure": {
+        "database": {
+          "migrations": ["001_initial_schema.sql"],
+          "PostgresClient.ts": "Database connection pool",
+          "repositories": [
+            "ParkingLotRepository.ts",
+            "TicketRepository.ts"
+          ]
+        },
+        "http": {
+          "routes": ["parking.routes.ts"],
+          "controllers": ["ParkingController.ts"],
+          "middlewares": [
+            "errorHandler.ts",
+            "validator.ts",
+            "transactionId.ts"
+          ],
+          "schemas": ["parking.schema.ts"]
+        },
+        "logger": ["Logger.ts"]
+      },
+      "shared": {
+        "errors": ["AppError.ts"],
+        "types": ["index.ts"]
+      },
+      "config": ["index.ts"],
+      "server.ts": "Application entry point"
+    },
+    "tests": {
+      "unit": {
+        "domain": "Entity and domain service tests",
+        "application": "Use case tests",
+        "infrastructure": "Repository tests"
+      },
+      "integration": {
+        "api": "End-to-end API tests"
+      }
+    },
+    "docker": ["Dockerfile", "docker-compose.yml"]
+  },
+  "businessRules": {
+    "slotAllocation": {
+      "strategy": "Config-based zones with size-based access and concurrency control",
+      "rules": {
+        "SMALL": "Can park only in SMALL zone (slots 1 to smallSlots)",
+        "MEDIUM": "Can park in SMALL + MEDIUM zones (slots 1 to smallSlots + mediumSlots)",
+        "LARGE": "Can park in any zone (slots 1 to totalSlots)"
+      },
+      "allocation": "Nearest to entry (lowest slot number first) within allowed zones",
+      "concurrencyControl": {
+        "mechanism": "Database transaction with SELECT FOR UPDATE SKIP LOCKED",
+        "purpose": "Prevent race conditions when multiple cars park simultaneously",
+        "behavior": "Each transaction locks its selected slot, other transactions skip locked slots and select next available"
+      },
+      "example": {
+        "totalSlots": 100,
+        "smallSlots": 40,
+        "mediumSlots": 35,
+        "largeSlots": 25,
+        "zones": {
+          "SMALL": "slots 1-40",
+          "MEDIUM": "slots 41-75",
+          "LARGE": "slots 76-100"
+        }
+      }
+    },
+    "ticketing": {
+      "uniqueActiveTicket": "One plate number can have only one ACTIVE ticket at a time",
+      "allowMultipleVisits": "Same plate number can park multiple times (different visits)",
+      "ticketNumberFormat": "Auto-generated unique identifier",
+      "ticketStatus": ["ACTIVE", "COMPLETED"]
+    },
+    "validation": {
+      "plateNumber": "String, max 20 characters, required",
+      "carSize": "Enum: SMALL | MEDIUM | LARGE",
+      "totalSlots": "Must equal smallSlots + mediumSlots + largeSlots"
+    }
+  },
+  "databaseSchema": {
+    "tables": {
+      "parking_lot_config": {
+        "columns": {
+          "id": "INTEGER PRIMARY KEY DEFAULT 1",
+          "total_slots": "INTEGER NOT NULL",
+          "small_slots": "INTEGER NOT NULL",
+          "medium_slots": "INTEGER NOT NULL",
+          "large_slots": "INTEGER NOT NULL",
+          "created_at": "TIMESTAMP WITH TIME ZONE",
+          "updated_at": "TIMESTAMP WITH TIME ZONE"
+        },
+        "constraints": [
+          "CHECK (id = 1)"
+        ],
+        "note": "Single row table - only one parking lot configuration allowed"
+      },
+      "parking_slots": {
+        "columns": {
+          "id": "UUID PRIMARY KEY",
+          "slot_number": "INTEGER UNIQUE NOT NULL",
+          "max_car_size": "car_size_enum NOT NULL",
+          "is_occupied": "BOOLEAN DEFAULT FALSE",
+          "created_at": "TIMESTAMP WITH TIME ZONE"
+        },
+        "indexes": [
+          "idx_slots_number ON (slot_number)",
+          "idx_slots_occupied ON (is_occupied)"
+        ]
+      },
+      "tickets": {
+        "columns": {
+          "id": "UUID PRIMARY KEY",
+          "ticket_number": "VARCHAR(50) UNIQUE NOT NULL",
+          "slot_number": "INTEGER NOT NULL",
+          "plate_number": "VARCHAR(20) NOT NULL",
+          "car_size": "car_size_enum NOT NULL",
+          "status": "ticket_status_enum DEFAULT 'ACTIVE'",
+          "entry_time": "TIMESTAMP WITH TIME ZONE",
+          "exit_time": "TIMESTAMP WITH TIME ZONE",
+          "created_at": "TIMESTAMP WITH TIME ZONE",
+          "updated_at": "TIMESTAMP WITH TIME ZONE"
+        },
+        "indexes": [
+          "idx_tickets_plate_status ON (plate_number, status)",
+          "idx_tickets_status ON (status)",
+          "idx_tickets_size_status ON (car_size, status)"
+        ]
+      }
+    },
+    "enums": {
+      "car_size_enum": ["SMALL", "MEDIUM", "LARGE"],
+      "ticket_status_enum": ["ACTIVE", "COMPLETED"]
+    }
+  },
+  "apiEndpoints": {
+    "core": [
+      {
+        "method": "POST",
+        "path": "/api/parking-lot",
+        "description": "Create the parking lot (can only be called once)",
+        "headers": {
+          "X-Transaction-ID": "string (optional, auto-generated if not provided)"
+        },
+        "requestBody": {
+          "totalSlots": "number (required)",
+          "smallSlots": "number (required)",
+          "mediumSlots": "number (required)",
+          "largeSlots": "number (required)"
+        },
+        "response": {
+          "totalSlots": "number",
+          "smallSlots": "number",
+          "mediumSlots": "number",
+          "largeSlots": "number",
+          "createdAt": "string (ISO 8601)"
+        },
+        "statusCodes": {
+          "201": "Created successfully",
+          "400": "Invalid request body",
+          "409": "Parking lot already exists",
+          "500": "Internal server error"
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/api/park",
+        "description": "Park a car in the parking lot",
+        "headers": {
+          "X-Transaction-ID": "string (optional, auto-generated if not provided)"
+        },
+        "requestBody": {
+          "plateNumber": "string (required, max 20 chars)",
+          "carSize": "string (required, enum: SMALL|MEDIUM|LARGE)"
+        },
+        "response": {
+          "ticketNumber": "string",
+          "slotNumber": "number",
+          "plateNumber": "string",
+          "carSize": "string",
+          "entryTime": "string (ISO 8601)"
+        },
+        "statusCodes": {
+          "201": "Car parked successfully",
+          "400": "Invalid request body",
+          "404": "Parking lot not configured",
+          "409": "Car already has active ticket",
+          "422": "No available slots"
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/api/leave",
+        "description": "Leave a parking slot",
+        "headers": {
+          "X-Transaction-ID": "string (optional, auto-generated if not provided)"
+        },
+        "requestBody": {
+          "ticketNumber": "string (required)"
+        },
+        "response": {
+          "ticketNumber": "string",
+          "slotNumber": "number",
+          "plateNumber": "string",
+          "carSize": "string",
+          "entryTime": "string (ISO 8601)",
+          "exitTime": "string (ISO 8601)",
+          "duration": "number (minutes)"
+        },
+        "statusCodes": {
+          "200": "Left successfully",
+          "400": "Invalid request body",
+          "404": "Ticket not found or already completed"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/api/status",
+        "description": "Get parking lot status",
+        "headers": {
+          "X-Transaction-ID": "string (optional, auto-generated if not provided)"
+        },
+        "response": {
+          "totalSlots": "number",
+          "occupiedSlots": "number",
+          "availableSlots": "number",
+          "slots": [
+            {
+              "slotNumber": "number",
+              "isOccupied": "boolean",
+              "plateNumber": "string (if occupied)",
+              "carSize": "string (if occupied)"
+            }
+          ]
+        },
+        "statusCodes": {
+          "200": "Success",
+          "404": "Parking lot not configured"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/api/plates",
+        "description": "Get registration plate numbers by car size",
+        "headers": {
+          "X-Transaction-ID": "string (optional, auto-generated if not provided)"
+        },
+        "queryParams": {
+          "carSize": "string (required, enum: SMALL|MEDIUM|LARGE)"
+        },
+        "response": {
+          "carSize": "string",
+          "plateNumbers": ["string"]
+        },
+        "statusCodes": {
+          "200": "Success",
+          "400": "Invalid car size"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/api/slots",
+        "description": "Get allocated slot numbers by car size",
+        "headers": {
+          "X-Transaction-ID": "string (optional, auto-generated if not provided)"
+        },
+        "queryParams": {
+          "carSize": "string (required, enum: SMALL|MEDIUM|LARGE)"
+        },
+        "response": {
+          "carSize": "string",
+          "slotNumbers": ["number"]
+        },
+        "statusCodes": {
+          "200": "Success",
+          "400": "Invalid car size"
+        }
+      }
+    ],
+    "optional": [
+      {
+        "method": "GET",
+        "path": "/api/tickets/:ticketNumber",
+        "description": "Get ticket details"
+      }
+    ]
+  },
+  "logging": {
+    "format": "JSON",
+    "structure": {
+      "timestamp": "string (ISO 8601)",
+      "level": "string (INFO|WARN|ERROR|DEBUG)",
+      "message": "string",
+      "transactionId": "string (from X-Transaction-ID header or auto-generated)",
+      "context": {
+        "requestId": "string (optional)",
+        "userId": "string (optional)",
+
+        "slotNumber": "number (optional)",
+        "plateNumber": "string (optional)",
+        "carSize": "string (optional)",
+        "ticketNumber": "string (optional)"
+      },
+      "error": {
+        "name": "string (optional)",
+        "message": "string (optional)",
+        "stack": "string (optional)"
+      },
+      "duration": "number (milliseconds, optional)",
+      "method": "string (HTTP method, optional)",
+      "path": "string (API path, optional)",
+      "statusCode": "number (HTTP status, optional)"
+    },
+    "examples": {
+      "apiRequest": {
+        "timestamp": "2026-02-07T10:30:45.123Z",
+        "level": "INFO",
+        "message": "Incoming request",
+        "transactionId": "txn-abc-123",
+        "method": "POST",
+        "path": "/api/park",
+        "context": {
+          "requestId": "req-789",
+          "body": {
+            "plateNumber": "ABC-1234",
+            "carSize": "SMALL"
+          }
+        }
+      },
+      "useCaseExecution": {
+        "timestamp": "2026-02-07T10:30:45.150Z",
+        "level": "INFO",
+        "message": "Starting use case: ParkCar",
+        "transactionId": "txn-abc-123",
+        "context": {
+          "plateNumber": "ABC-1234",
+          "carSize": "SMALL"
+        }
+      },
+      "businessLogic": {
+        "timestamp": "2026-02-07T10:30:45.175Z",
+        "level": "DEBUG",
+        "message": "Slot allocated",
+        "transactionId": "txn-abc-123",
+        "context": {
+          "slotNumber": 5,
+          "carSize": "SMALL",
+          "availableSlotsCount": 15
+        }
+      },
+      "useCaseCompleted": {
+        "timestamp": "2026-02-07T10:30:45.200Z",
+        "level": "INFO",
+        "message": "Use case completed: ParkCar",
+        "transactionId": "txn-abc-123",
+        "context": {
+          "ticketNumber": "TKT-001",
+          "slotNumber": 5,
+          "plateNumber": "ABC-1234"
+        },
+        "duration": 50
+      },
+      "apiResponse": {
+        "timestamp": "2026-02-07T10:30:45.210Z",
+        "level": "INFO",
+        "message": "Request completed",
+        "transactionId": "txn-abc-123",
+        "method": "POST",
+        "path": "/api/park",
+        "statusCode": 201,
+        "duration": 87
+      },
+      "error": {
+        "timestamp": "2026-02-07T10:30:45.123Z",
+        "level": "ERROR",
+        "message": "Failed to park car",
+        "transactionId": "txn-abc-123",
+        "context": {
+          "plateNumber": "ABC-1234",
+          "carSize": "SMALL"
+        },
+        "error": {
+          "name": "NoAvailableSlotError",
+          "message": "No available slots for car size SMALL",
+          "stack": "Error: No available slots..."
+        }
+      }
+    },
+    "logPoints": [
+      "API request received (INFO)",
+      "API response sent (INFO)",
+      "Use case started (INFO)",
+      "Use case completed (INFO)",
+      "Business logic decisions (DEBUG)",
+      "Database operations (DEBUG)",
+      "Transaction boundaries (DEBUG)",
+      "Errors and exceptions (ERROR)",
+      "Warnings (WARN)"
+    ],
+    "transactionIdHandling": {
+      "source": "X-Transaction-ID header from client request",
+      "fallback": "Auto-generate UUID if header not provided",
+      "propagation": "Pass through all layers (Controller → Use Case → Repository)",
+      "purpose": "Trace request flow across distributed systems and logs"
+    }
+  },
+  "errorHandling": {
+    "customErrors": [
+      {
+        "name": "ParkingLotNotConfiguredError",
+        "statusCode": 404,
+        "message": "Parking lot not configured"
+      },
+      {
+        "name": "ParkingLotAlreadyExistsError",
+        "statusCode": 409,
+        "message": "Parking lot already exists"
+      },
+      {
+        "name": "NoAvailableSlotError",
+        "statusCode": 422,
+        "message": "No available slots"
+      },
+      {
+        "name": "CarAlreadyParkedError",
+        "statusCode": 409,
+        "message": "Car already has an active ticket"
+      },
+      {
+        "name": "TicketNotFoundError",
+        "statusCode": 404,
+        "message": "Ticket not found"
+      },
+      {
+        "name": "InvalidCarSizeError",
+        "statusCode": 400,
+        "message": "Invalid car size"
+      },
+      {
+        "name": "ValidationError",
+        "statusCode": 400,
+        "message": "Validation failed"
+      }
+    ],
+    "errorResponse": {
+      "error": {
+        "code": "string (error code)",
+        "message": "string (error message)",
+        "details": "object (optional, validation details)"
+      },
+      "transactionId": "string"
+    }
+  },
+  "testingStrategy": {
+    "unitTests": {
+      "domain": [
+        "Entity creation and validation",
+        "Value object validation",
+        "Domain service logic (SlotAllocator)"
+      ],
+      "application": [
+        "Use case business logic",
+        "Error handling",
+        "Repository interface mocking"
+      ],
+      "infrastructure": [
+        "Repository implementations",
+        "Database queries",
+        "Logger functionality"
+      ]
+    },
+    "integrationTests": {
+      "api": [
+        "End-to-end API flows",
+        "Request/response validation",
+        "Error scenarios",
+        "Database state verification"
+      ]
+    },
+    "coverage": "Focus on functional tests with comprehensive use case coverage",
+    "testData": {
+      "parkingLotConfig": {
+        "totalSlots": 10,
+        "smallSlots": 4,
+        "mediumSlots": 3,
+        "largeSlots": 3
+      },
+      "samplePlates": ["ABC-1234", "XYZ-5678", "DEF-9012"],
+      "carSizes": ["SMALL", "MEDIUM", "LARGE"]
+    }
+  },
+  "dockerConfiguration": {
+    "services": {
+      "app": {
+        "image": "node:20-alpine",
+        "ports": ["3000:3000"],
+        "environment": [
+          "NODE_ENV=development",
+          "DB_HOST=postgres",
+          "DB_PORT=5432",
+          "DB_NAME=parking_lot",
+          "DB_USER=postgres",
+          "DB_PASSWORD=postgres"
+        ],
+        "depends_on": ["postgres"]
+      },
+      "postgres": {
+        "image": "postgres:16-alpine",
+        "ports": ["5432:5432"],
+        "environment": [
+          "POSTGRES_DB=parking_lot",
+          "POSTGRES_USER=postgres",
+          "POSTGRES_PASSWORD=postgres"
+        ],
+        "volumes": ["postgres_data:/var/lib/postgresql/data"]
+      }
+    }
+  },
+  "developmentGuidelines": {
+    "codeStyle": {
+      "useCaseLogic": "Only business logic, no infrastructure code",
+      "functionSeparation": "Always separate functions by responsibility",
+      "logging": "Log at every important decision point",
+      "errorHandling": "Use custom error classes with proper status codes",
+      "validation": "Validate at API layer using Joi schemas"
+    },
+    "commitStrategy": {
+      "frequency": "Commit after each feature/component completion",
+      "messages": "Clear, descriptive commit messages",
+      "branches": "Feature branches if needed"
+    },
+    "documentation": {
+      "readme": "Clear setup and run instructions",
+      "apiDocs": "Document all endpoints with examples",
+      "codeComments": "Comment complex business logic only"
+    }
+  },
+  "deliverables": {
+    "required": [
+      "Source code with Git history (.git folder)",
+      "README.md with setup instructions",
+      "Docker configuration (Dockerfile, docker-compose.yml)",
+      "Database migrations",
+      "Comprehensive unit and integration tests",
+      "Working build and run on Docker"
+    ],
+    "format": "Git repository link or zip/tarball with .git folder"
+  }
+}

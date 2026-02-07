@@ -13,4 +13,5 @@ module.exports = {
   ],
   moduleFileExtensions: ['ts', 'js', 'json'],
   verbose: true,
+  maxWorkers: 1, // Run tests serially to avoid database conflicts
 };

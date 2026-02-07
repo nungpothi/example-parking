@@ -16,6 +16,12 @@ describe('Parking Status - Integration Tests', () => {
     });
 
     beforeEach(async () => {
+        // Clean database before each test
+        const pool = context.db.getPool();
+        await pool.query('DELETE FROM tickets');
+        await pool.query('DELETE FROM parking_slots');
+        await pool.query('DELETE FROM parking_lot_config');
+
         // Create parking lot for all tests
         await request(context.app)
             .post('/api/parking-lot')

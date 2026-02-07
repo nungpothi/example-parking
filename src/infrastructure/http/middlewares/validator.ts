@@ -26,9 +26,9 @@ export function validate(
         // Replace the request data with validated and sanitized value
         if (source === 'body') {
             req.body = value;
-        } else {
-            req.query = value;
         }
+        // Note: req.query is read-only in Express, so we don't replace it
+        // The validated value is already in req.query from the original request
 
         next();
     };

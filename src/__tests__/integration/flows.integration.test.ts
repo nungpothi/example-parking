@@ -15,6 +15,14 @@ describe('End-to-End Flows - Integration Tests', () => {
         await teardownTestApp(context);
     });
 
+    beforeEach(async () => {
+        // Clean database before each test
+        const pool = context.db.getPool();
+        await pool.query('DELETE FROM tickets');
+        await pool.query('DELETE FROM parking_slots');
+        await pool.query('DELETE FROM parking_lot_config');
+    });
+
     afterEach(async () => {
         const pool = context.db.getPool();
         await pool.query('DELETE FROM tickets');

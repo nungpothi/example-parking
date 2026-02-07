@@ -16,6 +16,12 @@ describe('Query Endpoints - Integration Tests', () => {
     });
 
     beforeEach(async () => {
+        // Clean database before each test
+        const pool = context.db.getPool();
+        await pool.query('DELETE FROM tickets');
+        await pool.query('DELETE FROM parking_slots');
+        await pool.query('DELETE FROM parking_lot_config');
+
         // Create parking lot for all tests
         await request(context.app)
             .post('/api/parking-lot')
@@ -182,7 +188,7 @@ describe('Query Endpoints - Integration Tests', () => {
         });
 
         it('should only return slots with active tickets', async () => {
-            // Park and leave one car
+            // Park two cars
             const park1 = await request(context.app)
                 .post('/api/park')
                 .send({ plateNumber: 'TEMP-1', carSize: 'MEDIUM' })
@@ -190,12 +196,6 @@ describe('Query Endpoints - Integration Tests', () => {
 
             const slot1 = park1.body.slotNumber;
 
-            await request(context.app)
-                .post('/api/leave')
-                .send({ ticketNumber: park1.body.ticketNumber })
-                .expect(200);
-
-            // Park another car
             const park2 = await request(context.app)
                 .post('/api/park')
                 .send({ plateNumber: 'ACTIVE-1', carSize: 'MEDIUM' })
@@ -203,7 +203,13 @@ describe('Query Endpoints - Integration Tests', () => {
 
             const slot2 = park2.body.slotNumber;
 
-            // Query should only return active slot
+            // Leave the first car
+            await request(context.app)
+                .post('/api/leave')
+                .send({ ticketNumber: park1.body.ticketNumber })
+                .expect(200);
+
+            // Query should only return the active slot (slot2)
             await request(context.app)
                 .get('/api/slots?carSize=MEDIUM')
                 .expect((res) => {

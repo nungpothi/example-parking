@@ -1,0 +1,823 @@
+openapi: 3.0.3
+info:
+  title: Parking Lot Management System API
+  description: |
+    A RESTful API service for managing a parking lot with zone-based slot allocation.
+
+    ## Features
+    - Zone-based slot allocation (SMALL, MEDIUM, LARGE car sizes)
+    - Concurrency-safe parking operations with database locking
+    - Transaction tracing with custom or auto-generated transaction IDs
+    - Structured JSON logging
+    - Clean Architecture implementation
+
+    ## Zone-Based Allocation Rules
+    - **SMALL cars**: Can only use slots 1 to smallSlots
+    - **MEDIUM cars**: Can use slots 1 to (smallSlots + mediumSlots)
+    - **LARGE cars**: Can use all slots (1 to totalSlots)
+    - **Strategy**: Nearest-first allocation (lowest available slot number)
+
+    ## Transaction Tracing
+    All requests support an optional `X-Transaction-ID` header. If not provided, a UUID is auto-generated.
+    The transaction ID is included in all responses and log entries.
+  version: 1.0.0
+  contact:
+    name: API Support
+  license:
+    name: ISC
+
+servers:
+  - url: http://localhost:3000/api
+    description: Local development server
+  - url: http://localhost:3000/api
+    description: Docker container
+
+tags:
+  - name: Parking Lot
+    description: Parking lot configuration management
+  - name: Parking Operations
+    description: Park and leave operations
+  - name: Status & Queries
+    description: Status and query endpoints
+
+paths:
+  /parking-lot:
+    post:
+      tags:
+        - Parking Lot
+      summary: Create parking lot
+      description: |
+        Initialize the parking lot with slot configuration. This endpoint can only be called once.
+        The sum of smallSlots, mediumSlots, and largeSlots must equal totalSlots.
+      operationId: createParkingLot
+      parameters:
+        - $ref: "#/components/parameters/TransactionIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateParkingLotRequest"
+            examples:
+              standard:
+                summary: Standard configuration
+                value:
+                  totalSlots: 100
+                  smallSlots: 40
+                  mediumSlots: 35
+                  largeSlots: 25
+              small:
+                summary: Small parking lot
+                value:
+                  totalSlots: 10
+                  smallSlots: 4
+                  mediumSlots: 3
+                  largeSlots: 3
+      responses:
+        "201":
+          description: Parking lot created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateParkingLotResponse"
+              examples:
+                success:
+                  value:
+                    totalSlots: 100
+                    smallSlots: 40
+                    mediumSlots: 35
+                    largeSlots: 25
+                    createdAt: "2026-02-07T10:30:45.123Z"
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: Parking lot already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                alreadyExists:
+                  value:
+                    error:
+                      code: PARKING_LOT_ALREADY_EXISTS
+                      message: Parking lot already exists
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /park:
+    post:
+      tags:
+        - Parking Operations
+      summary: Park a car
+      description: |
+        Park a car and receive a ticket. The system allocates the nearest available slot 
+        based on car size and zone rules. Uses database locking to prevent race conditions.
+      operationId: parkCar
+      parameters:
+        - $ref: "#/components/parameters/TransactionIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ParkCarRequest"
+            examples:
+              small:
+                summary: Park a small car
+                value:
+                  plateNumber: "ABC-1234"
+                  carSize: "SMALL"
+              medium:
+                summary: Park a medium car
+                value:
+                  plateNumber: "XYZ-5678"
+                  carSize: "MEDIUM"
+              large:
+                summary: Park a large car
+                value:
+                  plateNumber: "DEF-9012"
+                  carSize: "LARGE"
+      responses:
+        "201":
+          description: Car parked successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ParkCarResponse"
+              examples:
+                success:
+                  value:
+                    ticketNumber: "TKT-20260207-001"
+                    slotNumber: 1
+                    plateNumber: "ABC-1234"
+                    carSize: "SMALL"
+                    entryTime: "2026-02-07T10:35:22.456Z"
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          description: Parking lot not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                notConfigured:
+                  value:
+                    error:
+                      code: PARKING_LOT_NOT_CONFIGURED
+                      message: Parking lot has not been configured
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+        "409":
+          description: Car already parked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                alreadyParked:
+                  value:
+                    error:
+                      code: CAR_ALREADY_PARKED
+                      message: "Car with plate number ABC-1234 is already parked"
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+        "422":
+          description: No available slots
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                noSlots:
+                  value:
+                    error:
+                      code: NO_AVAILABLE_SLOT
+                      message: "No available parking slot for car size SMALL"
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /leave:
+    post:
+      tags:
+        - Parking Operations
+      summary: Leave parking slot
+      description: |
+        Exit the parking lot using a ticket number. The system releases the slot 
+        and calculates parking duration in minutes.
+      operationId: leaveParkingSlot
+      parameters:
+        - $ref: "#/components/parameters/TransactionIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LeaveRequest"
+            examples:
+              leave:
+                summary: Leave parking
+                value:
+                  ticketNumber: "TKT-20260207-001"
+      responses:
+        "200":
+          description: Left parking successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LeaveResponse"
+              examples:
+                success:
+                  value:
+                    ticketNumber: "TKT-20260207-001"
+                    slotNumber: 1
+                    plateNumber: "ABC-1234"
+                    carSize: "SMALL"
+                    entryTime: "2026-02-07T10:35:22.456Z"
+                    exitTime: "2026-02-07T12:15:30.789Z"
+                    duration: 100
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          description: Ticket not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                notFound:
+                  value:
+                    error:
+                      code: TICKET_NOT_FOUND
+                      message: "Ticket TKT-20260207-001 not found or already completed"
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /status:
+    get:
+      tags:
+        - Status & Queries
+      summary: Get parking status
+      description: |
+        Get the current status of all parking slots including occupancy information.
+        Returns total, occupied, and available slot counts along with detailed slot information.
+      operationId: getParkingStatus
+      parameters:
+        - $ref: "#/components/parameters/TransactionIdHeader"
+      responses:
+        "200":
+          description: Parking status retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+              examples:
+                withOccupied:
+                  summary: Status with occupied slots
+                  value:
+                    totalSlots: 100
+                    occupiedSlots: 3
+                    availableSlots: 97
+                    slots:
+                      - slotNumber: 1
+                        isOccupied: false
+                      - slotNumber: 2
+                        isOccupied: true
+                        plateNumber: "ABC-1234"
+                        carSize: "SMALL"
+                      - slotNumber: 3
+                        isOccupied: true
+                        plateNumber: "XYZ-5678"
+                        carSize: "MEDIUM"
+                      - slotNumber: 4
+                        isOccupied: false
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+                empty:
+                  summary: Empty parking lot
+                  value:
+                    totalSlots: 10
+                    occupiedSlots: 0
+                    availableSlots: 10
+                    slots:
+                      - slotNumber: 1
+                        isOccupied: false
+                      - slotNumber: 2
+                        isOccupied: false
+                    transactionId: "550e8400-e29b-41d4-a716-446655440001"
+        "404":
+          description: Parking lot not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                notConfigured:
+                  value:
+                    error:
+                      code: PARKING_LOT_NOT_CONFIGURED
+                      message: Parking lot has not been configured
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /plates:
+    get:
+      tags:
+        - Status & Queries
+      summary: Get plate numbers by car size
+      description: |
+        Query all plate numbers of currently parked cars filtered by car size.
+        Returns an empty array if no cars of the specified size are parked.
+      operationId: getPlatesBySize
+      parameters:
+        - $ref: "#/components/parameters/TransactionIdHeader"
+        - name: carSize
+          in: query
+          required: true
+          description: Car size to filter by
+          schema:
+            $ref: "#/components/schemas/CarSize"
+          examples:
+            small:
+              value: SMALL
+            medium:
+              value: MEDIUM
+            large:
+              value: LARGE
+      responses:
+        "200":
+          description: Plate numbers retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatesResponse"
+              examples:
+                withResults:
+                  summary: Found plates
+                  value:
+                    carSize: "MEDIUM"
+                    plateNumbers:
+                      - "ABC-1234"
+                      - "XYZ-5678"
+                      - "DEF-9012"
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+                noResults:
+                  summary: No plates found
+                  value:
+                    carSize: "LARGE"
+                    plateNumbers: []
+                    transactionId: "550e8400-e29b-41d4-a716-446655440001"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /slots:
+    get:
+      tags:
+        - Status & Queries
+      summary: Get slot numbers by car size
+      description: |
+        Query all slot numbers occupied by cars of a specific size.
+        Returns an empty array if no cars of the specified size are parked.
+      operationId: getSlotsBySize
+      parameters:
+        - $ref: "#/components/parameters/TransactionIdHeader"
+        - name: carSize
+          in: query
+          required: true
+          description: Car size to filter by
+          schema:
+            $ref: "#/components/schemas/CarSize"
+          examples:
+            small:
+              value: SMALL
+            medium:
+              value: MEDIUM
+            large:
+              value: LARGE
+      responses:
+        "200":
+          description: Slot numbers retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlotsResponse"
+              examples:
+                withResults:
+                  summary: Found slots
+                  value:
+                    carSize: "SMALL"
+                    slotNumbers:
+                      - 2
+                      - 5
+                      - 8
+                      - 12
+                    transactionId: "550e8400-e29b-41d4-a716-446655440000"
+                noResults:
+                  summary: No slots found
+                  value:
+                    carSize: "LARGE"
+                    slotNumbers: []
+                    transactionId: "550e8400-e29b-41d4-a716-446655440001"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+components:
+  parameters:
+    TransactionIdHeader:
+      name: X-Transaction-ID
+      in: header
+      required: false
+      description: |
+        Optional transaction ID for request tracing. If not provided, a UUID will be auto-generated.
+        The transaction ID is included in all responses and log entries.
+      schema:
+        type: string
+        format: uuid
+      example: "550e8400-e29b-41d4-a716-446655440000"
+
+  schemas:
+    CarSize:
+      type: string
+      enum:
+        - SMALL
+        - MEDIUM
+        - LARGE
+      description: |
+        Car size enumeration:
+        - SMALL: Can only park in slots 1 to smallSlots
+        - MEDIUM: Can park in slots 1 to (smallSlots + mediumSlots)
+        - LARGE: Can park in any slot (1 to totalSlots)
+
+    CreateParkingLotRequest:
+      type: object
+      required:
+        - totalSlots
+        - smallSlots
+        - mediumSlots
+        - largeSlots
+      properties:
+        totalSlots:
+          type: integer
+          minimum: 1
+          description: Total number of parking slots
+          example: 100
+        smallSlots:
+          type: integer
+          minimum: 0
+          description: Number of slots in SMALL zone (slots 1 to smallSlots)
+          example: 40
+        mediumSlots:
+          type: integer
+          minimum: 0
+          description: Number of slots in MEDIUM zone (slots smallSlots+1 to smallSlots+mediumSlots)
+          example: 35
+        largeSlots:
+          type: integer
+          minimum: 0
+          description: Number of slots in LARGE zone (slots smallSlots+mediumSlots+1 to totalSlots)
+          example: 25
+      description: |
+        Parking lot configuration. The sum of smallSlots, mediumSlots, and largeSlots must equal totalSlots.
+
+    CreateParkingLotResponse:
+      type: object
+      required:
+        - totalSlots
+        - smallSlots
+        - mediumSlots
+        - largeSlots
+        - createdAt
+        - transactionId
+      properties:
+        totalSlots:
+          type: integer
+          example: 100
+        smallSlots:
+          type: integer
+          example: 40
+        mediumSlots:
+          type: integer
+          example: 35
+        largeSlots:
+          type: integer
+          example: 25
+        createdAt:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp
+          example: "2026-02-07T10:30:45.123Z"
+        transactionId:
+          type: string
+          format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440000"
+
+    ParkCarRequest:
+      type: object
+      required:
+        - plateNumber
+        - carSize
+      properties:
+        plateNumber:
+          type: string
+          maxLength: 20
+          description: Vehicle registration plate number
+          example: "ABC-1234"
+        carSize:
+          $ref: "#/components/schemas/CarSize"
+
+    ParkCarResponse:
+      type: object
+      required:
+        - ticketNumber
+        - slotNumber
+        - plateNumber
+        - carSize
+        - entryTime
+        - transactionId
+      properties:
+        ticketNumber:
+          type: string
+          description: Unique ticket identifier
+          example: "TKT-20260207-001"
+        slotNumber:
+          type: integer
+          minimum: 1
+          description: Allocated parking slot number
+          example: 1
+        plateNumber:
+          type: string
+          example: "ABC-1234"
+        carSize:
+          $ref: "#/components/schemas/CarSize"
+        entryTime:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp
+          example: "2026-02-07T10:35:22.456Z"
+        transactionId:
+          type: string
+          format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440000"
+
+    LeaveRequest:
+      type: object
+      required:
+        - ticketNumber
+      properties:
+        ticketNumber:
+          type: string
+          description: Ticket number to exit with
+          example: "TKT-20260207-001"
+
+    LeaveResponse:
+      type: object
+      required:
+        - ticketNumber
+        - slotNumber
+        - plateNumber
+        - carSize
+        - entryTime
+        - exitTime
+        - duration
+        - transactionId
+      properties:
+        ticketNumber:
+          type: string
+          example: "TKT-20260207-001"
+        slotNumber:
+          type: integer
+          minimum: 1
+          example: 1
+        plateNumber:
+          type: string
+          example: "ABC-1234"
+        carSize:
+          $ref: "#/components/schemas/CarSize"
+        entryTime:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp
+          example: "2026-02-07T10:35:22.456Z"
+        exitTime:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp
+          example: "2026-02-07T12:15:30.789Z"
+        duration:
+          type: integer
+          minimum: 0
+          description: Parking duration in minutes
+          example: 100
+        transactionId:
+          type: string
+          format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440000"
+
+    SlotInfo:
+      type: object
+      required:
+        - slotNumber
+        - isOccupied
+      properties:
+        slotNumber:
+          type: integer
+          minimum: 1
+          example: 1
+        isOccupied:
+          type: boolean
+          example: false
+        plateNumber:
+          type: string
+          description: Only present when isOccupied is true
+          example: "ABC-1234"
+        carSize:
+          allOf:
+            - $ref: "#/components/schemas/CarSize"
+            - description: Only present when isOccupied is true
+
+    StatusResponse:
+      type: object
+      required:
+        - totalSlots
+        - occupiedSlots
+        - availableSlots
+        - slots
+        - transactionId
+      properties:
+        totalSlots:
+          type: integer
+          minimum: 0
+          description: Total number of parking slots
+          example: 100
+        occupiedSlots:
+          type: integer
+          minimum: 0
+          description: Number of currently occupied slots
+          example: 3
+        availableSlots:
+          type: integer
+          minimum: 0
+          description: Number of available slots (totalSlots - occupiedSlots)
+          example: 97
+        slots:
+          type: array
+          description: Array of all parking slots (length equals totalSlots)
+          items:
+            $ref: "#/components/schemas/SlotInfo"
+        transactionId:
+          type: string
+          format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440000"
+
+    PlatesResponse:
+      type: object
+      required:
+        - carSize
+        - plateNumbers
+        - transactionId
+      properties:
+        carSize:
+          $ref: "#/components/schemas/CarSize"
+        plateNumbers:
+          type: array
+          description: Array of plate numbers (empty if no matches)
+          items:
+            type: string
+          example:
+            - "ABC-1234"
+            - "XYZ-5678"
+        transactionId:
+          type: string
+          format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440000"
+
+    SlotsResponse:
+      type: object
+      required:
+        - carSize
+        - slotNumbers
+        - transactionId
+      properties:
+        carSize:
+          $ref: "#/components/schemas/CarSize"
+        slotNumbers:
+          type: array
+          description: Array of slot numbers (empty if no matches)
+          items:
+            type: integer
+            minimum: 1
+          example:
+            - 2
+            - 5
+            - 8
+        transactionId:
+          type: string
+          format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440000"
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - transactionId
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              description: Error code identifier
+              enum:
+                - PARKING_LOT_NOT_CONFIGURED
+                - PARKING_LOT_ALREADY_EXISTS
+                - NO_AVAILABLE_SLOT
+                - CAR_ALREADY_PARKED
+                - TICKET_NOT_FOUND
+                - INVALID_CAR_SIZE
+                - VALIDATION_ERROR
+              example: "VALIDATION_ERROR"
+            message:
+              type: string
+              description: Human-readable error message
+              example: "Validation failed"
+            details:
+              type: array
+              description: Optional array of detailed validation errors
+              items:
+                type: string
+              example:
+                - "plateNumber is required"
+                - "carSize must be one of [SMALL, MEDIUM, LARGE]"
+        transactionId:
+          type: string
+          format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440000"
+
+  responses:
+    ValidationError:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            missingField:
+              summary: Missing required field
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Validation failed
+                  details:
+                    - "plateNumber is required"
+                transactionId: "550e8400-e29b-41d4-a716-446655440000"
+            invalidCarSize:
+              summary: Invalid car size
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Validation failed
+                  details:
+                    - "carSize must be one of [SMALL, MEDIUM, LARGE]"
+                transactionId: "550e8400-e29b-41d4-a716-446655440000"
+            plateTooLong:
+              summary: Plate number too long
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Validation failed
+                  details:
+                    - "plateNumber must be at most 20 characters"
+                transactionId: "550e8400-e29b-41d4-a716-446655440000"
+            invalidSlotDistribution:
+              summary: Invalid slot distribution
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Validation failed
+                  details:
+                    - "totalSlots must equal the sum of smallSlots, mediumSlots, and largeSlots"
+                transactionId: "550e8400-e29b-41d4-a716-446655440000"
+
+    InternalServerError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: INTERNAL_SERVER_ERROR
+              message: An unexpected error occurred
+            transactionId: "550e8400-e29b-41d4-a716-446655440000"

@@ -6,7 +6,8 @@ import { TicketNotFoundError } from '../../shared/errors';
 import { PoolClient } from 'pg';
 
 export interface LeaveParkingSlotInput {
-    ticketNumber: string;
+    ticketNumber?: string;
+    plateNumber?: string;
     transactionId: string;
 }
 
@@ -28,31 +29,51 @@ export class LeaveParkingSlot {
     ) { }
 
     async execute(input: LeaveParkingSlotInput): Promise<LeaveParkingSlotOutput> {
-        const { ticketNumber, transactionId } = input;
+        const { ticketNumber, plateNumber, transactionId } = input;
         const startTime = Date.now();
 
         this.logger.info('LeaveParkingSlot use case started', {
             transactionId,
-            ticketNumber
+            ticketNumber,
+            plateNumber
         });
 
-        // Find ticket by ticket number
-        const ticket = await this.ticketRepo.findByTicketNumber(ticketNumber);
-
-        if (!ticket) {
-            this.logger.error('Ticket not found', {
-                transactionId,
-                ticketNumber,
-                error: {
-                    name: 'TicketNotFoundError',
-                    message: 'Ticket not found'
-                }
-            });
-            throw new TicketNotFoundError(ticketNumber);
+        // Find ticket by ticket number or plate number
+        let ticket;
+        if (ticketNumber) {
+            ticket = await this.ticketRepo.findByTicketNumber(ticketNumber);
+            
+            if (!ticket) {
+                this.logger.error('Ticket not found', {
+                    transactionId,
+                    ticketNumber,
+                    error: {
+                        name: 'TicketNotFoundError',
+                        message: 'Ticket not found'
+                    }
+                });
+                throw new TicketNotFoundError(ticketNumber);
+            }
+        } else if (plateNumber) {
+            const { PlateNumber } = await import('../../domain/value-objects/PlateNumber');
+            const plateNumberVO = PlateNumber.create(plateNumber);
+            ticket = await this.ticketRepo.findActiveByPlateNumber(plateNumberVO);
+            
+            if (!ticket) {
+                this.logger.error('Active ticket not found for plate number', {
+                    transactionId,
+                    plateNumber,
+                    error: {
+                        name: 'TicketNotFoundError',
+                        message: 'Active ticket not found for this plate number'
+                    }
+                });
+                throw new TicketNotFoundError(plateNumber);
+            }
         }
 
-        // Check if ticket is already completed
-        if (!ticket.isActive()) {
+        // Check if ticket is already completed (only needed when searching by ticket number)
+        if (ticketNumber && !ticket!.isActive()) {
             this.logger.error('Ticket already completed', {
                 transactionId,
                 ticketNumber,
@@ -66,9 +87,9 @@ export class LeaveParkingSlot {
 
         this.logger.debug('Active ticket found', {
             transactionId,
-            ticketNumber,
-            slotNumber: ticket.slotNumber,
-            plateNumber: ticket.plateNumber.getValue()
+            ticketNumber: ticket!.ticketNumber,
+            slotNumber: ticket!.slotNumber,
+            plateNumber: ticket!.plateNumber.getValue()
         });
 
         let client: PoolClient | null = null;
@@ -85,14 +106,14 @@ export class LeaveParkingSlot {
 
             // Update ticket to COMPLETED with exit time
             const completedTicket = await this.ticketRepo.complete(
-                ticketNumber,
+                ticket!.ticketNumber,
                 exitTime,
                 client
             );
 
             this.logger.debug('Ticket marked as completed', {
                 transactionId,
-                ticketNumber,
+                ticketNumber: completedTicket.ticketNumber,
                 exitTime: exitTime.toISOString()
             });
 
@@ -101,16 +122,16 @@ export class LeaveParkingSlot {
 
             this.logger.debug('Duration calculated', {
                 transactionId,
-                ticketNumber,
+                ticketNumber: completedTicket.ticketNumber,
                 duration
             });
 
             // Mark slot as unoccupied
-            await this.parkingLotRepo.releaseSlot(ticket.slotNumber, client);
+            await this.parkingLotRepo.releaseSlot(ticket!.slotNumber, client);
 
             this.logger.debug('Slot released', {
                 transactionId,
-                slotNumber: ticket.slotNumber
+                slotNumber: ticket!.slotNumber
             });
 
             // Commit transaction
@@ -124,8 +145,8 @@ export class LeaveParkingSlot {
             this.logger.info('LeaveParkingSlot use case completed', {
                 transactionId,
                 duration: useCaseDuration,
-                ticketNumber,
-                slotNumber: ticket.slotNumber,
+                ticketNumber: completedTicket.ticketNumber,
+                slotNumber: ticket!.slotNumber,
                 parkingDuration: duration
             });
 

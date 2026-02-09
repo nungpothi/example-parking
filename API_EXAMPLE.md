@@ -170,15 +170,25 @@ curl -X POST http://localhost:3000/api/park \
 
 ## 3. Leave Parking Slot
 
-Exit the parking lot using a ticket number. The system releases the slot and calculates parking duration.
+Exit the parking lot using either a ticket number or plate number. The system releases the slot and calculates parking duration.
 
-### Request
+### Request - Using Ticket Number
 
 ```bash
 curl -X POST http://localhost:3000/api/leave \
   -H "Content-Type: application/json" \
   -d '{
     "ticketNumber": "TKT-20260207-001"
+  }'
+```
+
+### Request - Using Plate Number (if ticket is lost)
+
+```bash
+curl -X POST http://localhost:3000/api/leave \
+  -H "Content-Type: application/json" \
+  -d '{
+    "plateNumber": "ABC-1234"
   }'
 ```
 
@@ -633,7 +643,7 @@ curl -X POST http://localhost:3000/api/park \
 
 ### Error 9: Ticket Not Found (404 Not Found)
 
-**Request:**
+**Request - Invalid Ticket Number:**
 ```bash
 curl -X POST http://localhost:3000/api/leave \
   -H "Content-Type: application/json" \
@@ -653,7 +663,50 @@ curl -X POST http://localhost:3000/api/leave \
 }
 ```
 
-### Error 10: Invalid Query Parameter (400 Bad Request)
+**Request - Invalid Plate Number:**
+```bash
+curl -X POST http://localhost:3000/api/leave \
+  -H "Content-Type: application/json" \
+  -d '{
+    "plateNumber": "INVALID-PLATE"
+  }'
+```
+
+**Response (404):**
+```json
+{
+  "error": {
+    "code": "TICKET_NOT_FOUND",
+    "message": "Active ticket not found for this plate number"
+  },
+  "transactionId": "550e8400-e29b-41d4-a716-446655440023"
+}
+```
+
+### Error 10: Missing Required Field - Must Provide Either ticketNumber or plateNumber (400 Bad Request)
+
+**Request:**
+```bash
+curl -X POST http://localhost:3000/api/leave \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+**Response (400):**
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Validation failed",
+    "details": [
+      "Must provide either ticketNumber or plateNumber"
+    ]
+  },
+  "transactionId": "550e8400-e29b-41d4-a716-446655440024"
+}
+```
+
+### Error 11: Invalid Query Parameter (400 Bad Request)
 
 **Request:**
 ```bash
@@ -710,10 +763,15 @@ curl -X GET "http://localhost:3000/api/plates?carSize=SMALL"
 # 7. Get all medium car slot numbers
 curl -X GET "http://localhost:3000/api/slots?carSize=MEDIUM"
 
-# 8. Leave parking (use ticket number from step 2)
+# 8. Leave parking using ticket number (from step 2)
 curl -X POST http://localhost:3000/api/leave \
   -H "Content-Type: application/json" \
   -d '{"ticketNumber": "TKT-20260207-001"}'
+
+# Alternative: Leave parking using plate number
+curl -X POST http://localhost:3000/api/leave \
+  -H "Content-Type: application/json" \
+  -d '{"plateNumber": "SMALL-001"}'
 
 # 9. Check status again to see the slot is now available
 curl -X GET http://localhost:3000/api/status

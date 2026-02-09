@@ -206,8 +206,12 @@ paths:
         - Parking Operations
       summary: Leave parking slot
       description: |
-        Exit the parking lot using a ticket number. The system releases the slot 
-        and calculates parking duration in minutes.
+        Exit the parking lot using either a ticket number or plate number. 
+        The system releases the slot and calculates parking duration in minutes.
+        
+        **Options:**
+        - Provide `ticketNumber` if you have the parking ticket
+        - Provide `plateNumber` if the ticket is lost (will find active ticket for that plate)
       operationId: leaveParkingSlot
       parameters:
         - $ref: "#/components/parameters/TransactionIdHeader"
@@ -218,10 +222,14 @@ paths:
             schema:
               $ref: "#/components/schemas/LeaveRequest"
             examples:
-              leave:
-                summary: Leave parking
+              leaveByTicket:
+                summary: Leave using ticket number
                 value:
                   ticketNumber: "TKT-20260207-001"
+              leaveByPlate:
+                summary: Leave using plate number
+                value:
+                  plateNumber: "ABC-1234"
       responses:
         "200":
           description: Left parking successfully
@@ -249,12 +257,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
               examples:
-                notFound:
+                ticketNotFound:
+                  summary: Ticket number not found
                   value:
                     error:
                       code: TICKET_NOT_FOUND
                       message: "Ticket TKT-20260207-001 not found or already completed"
                     transactionId: "550e8400-e29b-41d4-a716-446655440000"
+                plateNotFound:
+                  summary: No active ticket for plate number
+                  value:
+                    error:
+                      code: TICKET_NOT_FOUND
+                      message: "Active ticket not found for this plate number"
+                    transactionId: "550e8400-e29b-41d4-a716-446655440001"
         "500":
           $ref: "#/components/responses/InternalServerError"
 
@@ -570,13 +586,25 @@ components:
 
     LeaveRequest:
       type: object
-      required:
-        - ticketNumber
       properties:
         ticketNumber:
           type: string
           description: Ticket number to exit with
           example: "TKT-20260207-001"
+        plateNumber:
+          type: string
+          maxLength: 20
+          description: Vehicle registration plate number (alternative to ticketNumber)
+          example: "ABC-1234"
+      oneOf:
+        - required:
+            - ticketNumber
+        - required:
+            - plateNumber
+      description: |
+        Must provide either ticketNumber or plateNumber (not both).
+        - Use ticketNumber if you have the parking ticket
+        - Use plateNumber if the ticket is lost
 
     LeaveResponse:
       type: object

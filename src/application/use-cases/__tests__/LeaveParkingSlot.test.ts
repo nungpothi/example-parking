@@ -94,4 +94,42 @@ describe('LeaveParkingSlot Use Case', () => {
         expect(result.plateNumber).toBe('ABC123');
         expect(result.ticketNumber).not.toBe(ticketNumber);
     });
+
+    it('should complete ticket using plate number', async () => {
+        const result = await deps.leaveParkingSlot.execute({
+            plateNumber: 'ABC123',
+            transactionId: 'test-txn-plate'
+        });
+
+        expect(result.ticketNumber).toBe(ticketNumber);
+        expect(result.slotNumber).toBe(slotNumber);
+        expect(result.plateNumber).toBe('ABC123');
+        expect(result.carSize).toBe(CarSize.SMALL);
+        expect(result.entryTime).toBeDefined();
+        expect(result.exitTime).toBeDefined();
+        expect(result.duration).toBeGreaterThanOrEqual(0);
+    });
+
+    it('should reject invalid plate number', async () => {
+        await expect(
+            deps.leaveParkingSlot.execute({
+                plateNumber: 'INVALID-PLATE',
+                transactionId: 'test-txn-1'
+            })
+        ).rejects.toThrow(TicketNotFoundError);
+    });
+
+    it('should reject plate number with no active ticket', async () => {
+        await deps.leaveParkingSlot.execute({
+            ticketNumber,
+            transactionId: 'test-txn-1'
+        });
+
+        await expect(
+            deps.leaveParkingSlot.execute({
+                plateNumber: 'ABC123',
+                transactionId: 'test-txn-2'
+            })
+        ).rejects.toThrow(TicketNotFoundError);
+    });
 });

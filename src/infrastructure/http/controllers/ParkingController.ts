@@ -104,7 +104,7 @@ export class ParkingController {
     ): Promise<void> => {
         try {
             const transactionId = req.transactionId;
-            const { ticketNumber } = req.body;
+            const { ticketNumber, plateNumber } = req.body;
 
             this.logger.info('API request received', {
                 transactionId,
@@ -115,6 +115,7 @@ export class ParkingController {
 
             const result = await this.leaveParkingSlotUseCase.execute({
                 ticketNumber,
+                plateNumber,
                 transactionId,
             });
 

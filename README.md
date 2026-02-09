@@ -173,9 +173,15 @@ curl -X POST http://localhost:3000/api/park \
 
 #### Leave Parking
 ```bash
+# Using ticket number
 curl -X POST http://localhost:3000/api/leave \
   -H "Content-Type: application/json" \
   -d '{"ticketNumber": "TKT-20260207-001"}'
+
+# Using plate number (if ticket is lost)
+curl -X POST http://localhost:3000/api/leave \
+  -H "Content-Type: application/json" \
+  -d '{"plateNumber": "ABC-1234"}'
 ```
 
 #### Get Status

@@ -13,8 +13,9 @@ export const parkCarSchema = Joi.object({
 });
 
 export const leaveSchema = Joi.object({
-    ticketNumber: Joi.string().required(),
-});
+    ticketNumber: Joi.string(),
+    plateNumber: Joi.string().max(20),
+}).xor('ticketNumber', 'plateNumber');
 
 export const carSizeQuerySchema = Joi.object({
     carSize: Joi.string().valid('SMALL', 'MEDIUM', 'LARGE').required(),
